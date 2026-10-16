@@ -117,7 +117,7 @@ func (dn *DrandNetwork) FetchLatestRound() (*DrandRound, error) {
 }
 
 func (dn *DrandNetwork) FetchRound(round uint64) (*DrandRound, error) {
-	return dn.fetchRound(strconv.FormatUint(round, 64))
+	return dn.fetchRound(strconv.FormatUint(round, 10))
 }
 
 func (dn *DrandNetwork) fetchRound(targetRound string) (*DrandRound, error) {
