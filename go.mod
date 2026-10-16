@@ -1,4 +1,4 @@
-module codeberg.org/raphaeltannous/drand-client
+module codeberg.org/raphaeltannous/drand
 
 go 1.27.2
 
