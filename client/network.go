@@ -1,12 +1,15 @@
 package client
 
 import (
+	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/drand/kyber"
 	bls "github.com/drand/kyber-bls12381"
@@ -121,17 +124,70 @@ func (dn *DrandNetwork) FetchRound(round uint64) (*DrandRound, error) {
 }
 
 func (dn *DrandNetwork) fetchRound(targetRound string) (*DrandRound, error) {
-	requestURL, err := url.JoinPath(urls[0], "v2", "beacons", dn.Id(), "rounds", targetRound)
+	ctx, cancel := context.WithTimeout(
+		context.Background(),
+		5*time.Second,
+	)
+	defer cancel()
+
+	type responseResult struct {
+		drandRound *DrandRound
+		err        error
+	}
+
+	responseCh := make(chan responseResult, len(urls))
+
+	for _, baseUrl := range urls {
+		go func() {
+			drandRound, err := dn.fetch(ctx, baseUrl, targetRound)
+
+			responseCh <- responseResult{
+				drandRound,
+				err,
+			}
+		}()
+	}
+
+	var errs []error
+
+	for range urls {
+		select {
+		case response := <-responseCh:
+			if response.err == nil {
+				return response.drandRound, nil
+			}
+
+			errs = append(errs, response.err)
+		case <-ctx.Done():
+			errs = append(errs, ctx.Err())
+			return nil, errors.Join(errs...)
+		}
+	}
+
+	return nil, errors.Join(errs...)
+}
+
+func (dn *DrandNetwork) fetch(ctx context.Context, baseUrl, targetRound string) (*DrandRound, error) {
+	requestUrl, err := url.JoinPath(baseUrl, "v2", "beacons", dn.Id(), "rounds", targetRound)
 	if err != nil {
 		return nil, fmt.Errorf("failed to join url path: %w", err)
 	}
 
-	// TODO: Multiple requests for all urls
-	response, err := http.Get(requestURL)
+	request, err := http.NewRequestWithContext(ctx, "GET", requestUrl, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create the http request: %w", err)
+	}
+
+	client := &http.Client{}
+	response, err := client.Do(request)
 	if err != nil {
 		return nil, fmt.Errorf("failed to execute the http request: %w", err)
 	}
 	defer response.Body.Close()
+
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected HTTP status: %s", response.Status)
+	}
 
 	var round *DrandRound
 	decoder := jsontext.NewDecoder(response.Body, nil)
